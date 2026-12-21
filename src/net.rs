@@ -122,6 +122,9 @@ impl rustls::server::danger::ClientCertVerifier for PinLater {
     }
 }
 
+// rustls 0.23.48 marcou o provedor ring como obsoleto (não tem algoritmos pós-quânticos).
+// Mantemos o ring até decidir migrar para o aws-lc-rs, que muda o build no Windows GNU.
+#[allow(deprecated)]
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
