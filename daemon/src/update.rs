@@ -18,8 +18,11 @@ const SIGNATURE: &str = "SHA256SUMS.sig";
 
 #[cfg(windows)]
 const PACKAGE: &str = "MouseX-windows-x64.zip";
+// Quem copia é a versão JÁ instalada: um binário novo precisa entrar aqui uma versão antes de ir no pacote.
+// `mousex-window` ainda não existe; ausente do pacote, é ignorado.
 #[cfg(windows)]
-const FILES: &[&str] = &["mousex.exe", "mousex-agent.exe", "mousex-editor.exe", "WebView2Loader.dll"];
+const FILES: &[&str] =
+    &["mousex.exe", "mousex-agent.exe", "mousex-window.exe", "mousex-editor.exe", "WebView2Loader.dll"];
 #[cfg(windows)]
 const CLI: &str = "mousex.exe";
 #[cfg(windows)]
@@ -30,7 +33,7 @@ const PACKAGE: &str = "MouseX-macos-universal.tar.gz";
 #[cfg(target_os = "linux")]
 const PACKAGE: &str = "MouseX-linux-x64.tar.gz";
 #[cfg(not(windows))]
-const FILES: &[&str] = &["mousex", "mousex-agent"];
+const FILES: &[&str] = &["mousex", "mousex-agent", "mousex-window"];
 #[cfg(not(windows))]
 const CLI: &str = "mousex";
 #[cfg(not(windows))]

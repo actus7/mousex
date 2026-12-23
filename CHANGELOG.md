@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.9] - 2026-12-23
+
+### Changed
+
+- The updater can now install a program added in a later version. Until now it only copied the files the installed version already knew, so a new one would have arrived one update late. Nothing changes in use yet; this prepares moving a window to another computer, which is still in development.
+- Updated dependencies, including the TLS library (rustls) and the screen editor.
+
 ## [1.5.8] - 2026-11-09
 
 ### Fixed
@@ -227,7 +234,8 @@ First public release.
   and Windows reserved names, and a Windows data folder writable only by
   Administrators.
 
-[Unreleased]: https://github.com/actus7/mousex/compare/v1.5.8...HEAD
+[Unreleased]: https://github.com/actus7/mousex/compare/v1.5.9...HEAD
+[1.5.9]: https://github.com/actus7/mousex/compare/v1.5.8...v1.5.9
 [1.5.8]: https://github.com/actus7/mousex/compare/v1.5.7...v1.5.8
 [1.5.7]: https://github.com/actus7/mousex/compare/v1.5.6...v1.5.7
 [1.5.6]: https://github.com/actus7/mousex/compare/v1.5.5...v1.5.6
