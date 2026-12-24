@@ -184,7 +184,7 @@ Each window moved to another computer uses its own **bidirectional** stream, ope
 - **Pacing.** At most two frames are unacknowledged. A newer image waits and replaces the older one before encoding, so delay never builds up and the mouse keeps its share of the network.
 - **The original window** stays invisible and click-through while it is away. Sending it behind other windows would not work: Chromium-based programs stop drawing when fully covered. A window property records its previous style, and the agent restores every marked window when it starts.
 - **Privileges.** `view` decodes data from another computer, so it runs with a restricted, medium-integrity token. `share` keeps the agent's rights to reach windows of elevated programs.
-- **Consent.** The feature is off by default on each computer (`window_sharing` in `config.json`), and `Hello` and `Server` announce it. A window leaves only by the shortcut on the main keyboard; a client cannot ask for one. Input is applied only to that window and its own menus and dialogs, and the Windows key is never forwarded.
+- **Consent.** Each computer can turn the feature off (`mousex windows off`, `window_sharing` in `config.json`), and `Hello` and `Server` announce it. A window leaves only by the shortcut on the main keyboard; a client cannot ask for one. Input is applied only to that window and its own menus and dialogs, and the Windows key is never forwarded.
 
 ## Screen layout and routing
 

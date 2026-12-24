@@ -439,7 +439,7 @@ pub fn install(args: &[String]) -> Result<(), Box<dyn Error>> {
         machine: machine.clone(),
         server_fingerprint,
         auto_update: previous.as_ref().is_none_or(|c| c.auto_update),
-        window_sharing: previous.as_ref().is_some_and(|c| c.window_sharing),
+        window_sharing: previous.as_ref().is_none_or(|c| c.window_sharing),
         remap_modifiers: previous.is_none_or(|c| c.remap_modifiers),
     };
     config.save(&data)?;
