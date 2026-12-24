@@ -246,6 +246,33 @@ pub(crate) fn enable_print_screen_capture() {
     }
 }
 
+/// `mousex windows on|off`: liga ou desliga levar janelas entre computadores, e reinicia o agente para valer.
+pub fn window_sharing(args: &[String]) -> Result<(), Box<dyn Error>> {
+    let on = match args.first().map(String::as_str) {
+        Some("on") => true,
+        Some("off") => false,
+        _ => return Err("usage: mousex windows on|off".into()),
+    };
+    let data = data_dir();
+    let mut config = Config::load(&data).ok_or("MouseX is not installed on this computer")?;
+    // A pasta de dados e a tarefa são dos administradores.
+    if !mousex_native::is_elevated() {
+        let exe = std::env::current_exe()?;
+        return match mousex_native::run_elevated(&exe, &format!("windows {}", args[0]))? {
+            true => {
+                println!("Done. Run it on the other computer too.");
+                Ok(())
+            }
+            false => Err("administrator permission was refused".into()),
+        };
+    }
+    config.window_sharing = on;
+    config.save(&data)?;
+    let _ = command("schtasks", &["/End", "/TN", TASK]);
+    command("schtasks", &["/Run", "/TN", TASK])?;
+    Ok(())
+}
+
 /// schtasks lê XML em UTF-16 LE com BOM.
 /// O XML fica na pasta de instalação (só administradores escrevem), nunca no %TEMP% do usuário: lá um
 /// processo sem privilégio trocaria o arquivo antes do schtasks elevado ler e ganharia uma tarefa SYSTEM.
@@ -369,9 +396,9 @@ pub fn install(args: &[String]) -> Result<(), Box<dyn Error>> {
     crate::logon_windows::stop_service()?;
     let _ = command("schtasks", &["/Delete", "/TN", LEGACY_NAME, "/F"]);
     let source_dir = std::env::current_exe()?.parent().map(Path::to_path_buf).ok_or("executable folder unavailable")?;
-    for name in [CLI, AGENT, EDITOR, EDITOR_DLL] {
-        // O editor é opcional (build separado); sem ele, o menu "Arrumar telas…" só registra no log.
-        if matches!(name, EDITOR | EDITOR_DLL) && !source_dir.join(name).exists() {
+    for name in [CLI, AGENT, crate::window::HELPER, EDITOR, EDITOR_DLL] {
+        // Opcionais (builds separados): sem eles, arrumar telas e levar janelas só registram no log.
+        if !matches!(name, CLI | AGENT) && !source_dir.join(name).exists() {
             continue;
         }
         let (from, to) = (source_dir.join(name), dir.join(name));
@@ -412,6 +439,7 @@ pub fn install(args: &[String]) -> Result<(), Box<dyn Error>> {
         machine: machine.clone(),
         server_fingerprint,
         auto_update: previous.as_ref().is_none_or(|c| c.auto_update),
+        window_sharing: previous.as_ref().is_some_and(|c| c.window_sharing),
         remap_modifiers: previous.is_none_or(|c| c.remap_modifiers),
     };
     config.save(&data)?;
@@ -473,6 +501,8 @@ pub fn uninstall() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let _ = command("schtasks", &["/End", "/TN", TASK]);
+    // Janela em uso em outro computador fica invisível aqui: sem o agente, ninguém mais a mostraria.
+    mousex_native::show_all_windows();
     crate::logon_windows::remove_service()?;
     let _ = command("schtasks", &["/Delete", "/TN", TASK, "/F"]);
     let _ = command("schtasks", &["/Delete", "/TN", UPDATE_TASK, "/F"]);
@@ -547,6 +577,7 @@ mod tests {
             server_fingerprint: None,
             remap_modifiers: true,
             auto_update: true,
+            window_sharing: false,
         };
         assert_eq!(setup_plan(Some(existing), "PC"), SetupPlan::Update { role: Role::Server, machine: "sala".into() });
     }

@@ -27,9 +27,9 @@ jobs:
 
       - uses: ./.github/actions/setup-windows-gnu
 
-      - name: Build mousex and mousex-agent
+      - name: Build mousex, mousex-agent and mousex-window
         shell: bash
-        run: cargo build --release --locked -p mousex --target x86_64-pc-windows-gnu
+        run: cargo build --release --locked -p mousex -p mousex-window --target x86_64-pc-windows-gnu
 
       - uses: actions/setup-node@v4
         with:
@@ -62,6 +62,7 @@ jobs:
 
           Copy-Item -LiteralPath (Join-Path $release 'mousex.exe') -Destination $stage
           Copy-Item -LiteralPath (Join-Path $release 'mousex-agent.exe') -Destination $stage
+          Copy-Item -LiteralPath (Join-Path $release 'mousex-window.exe') -Destination $stage
           Copy-Item -LiteralPath (Join-Path $editorRelease 'mousex-app.exe') -Destination (Join-Path $stage 'mousex-editor.exe')
 
           # Gnu builds load WebView2 through this DLL; it lands in the target-triple release dir.

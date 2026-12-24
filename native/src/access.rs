@@ -14,7 +14,7 @@ use windows_sys::Win32::{
 };
 
 /// Fecha o handle ao sair do escopo.
-struct Handle(HANDLE);
+pub(crate) struct Handle(pub(crate) HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -23,7 +23,7 @@ impl Drop for Handle {
     }
 }
 
-fn process_token(access: u32) -> io::Result<Handle> {
+pub(crate) fn process_token(access: u32) -> io::Result<Handle> {
     let mut token: HANDLE = ptr::null_mut();
     // SAFETY: pseudo-handle do próprio processo; token devolvido é fechado por `Handle`.
     if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token) } == 0 {
@@ -71,7 +71,7 @@ pub fn as_standard_user<T>(f: impl FnOnce() -> T) -> io::Result<T> {
 }
 
 /// SID do usuário deste processo, em texto ("S-1-5-21-…").
-fn current_user_sid() -> io::Result<String> {
+pub(crate) fn current_user_sid() -> io::Result<String> {
     let token = process_token(TOKEN_QUERY)?;
     let mut buffer = vec![0u8; 256];
     let mut size = 0u32;

@@ -41,6 +41,9 @@ pub enum Event {
 pub enum Hotkey {
     Jump(u8),
     ToggleLock,
+    /// Levar janelas: só o servidor Windows produz por enquanto.
+    #[allow(dead_code)]
+    Window,
 }
 
 #[allow(dead_code)]

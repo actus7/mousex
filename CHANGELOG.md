@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Windows, experimental and off by default: use a window of one computer on the other. Turn it on with `mousex windows on` on both computers, then press Ctrl+Alt+Shift+Enter to send the active window. The program keeps running where it was; the other computer shows it live, with mouse, keyboard, menus and dialogs. **Give back** (or the same shortcut) returns it, and the X asks the real window to close. If the connection drops, the window goes back to its computer and is never closed.
+
 ## [1.5.9] - 2026-12-23
 
 ### Changed

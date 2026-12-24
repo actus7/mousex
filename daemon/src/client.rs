@@ -140,6 +140,10 @@ async fn session<P: Platform>(link: Link, hello: &Control, platform: &mut P) -> 
         }
     });
 
+    let windows = tokio::spawn(crate::window::receive(conn.clone()));
+    // O servidor aceita janelas daqui? Diz logo depois de autorizar.
+    let mut server_windows = false;
+
     let mut last_seq: Option<u32> = None;
     let mut synced = platform.clipboard_seq();
     loop {
@@ -173,7 +177,14 @@ async fn session<P: Platform>(link: Link, hello: &Control, platform: &mut P) -> 
                 }
                 Some(Control::Identify { screens }) => platform.identify(&screens),
                 Some(Control::Hello { .. } | Control::Pong { .. }) => {}
-                Some(Control::Server { machine }) => link_status::set(link_status::Link::Connected(machine)),
+                Some(Control::Server { machine, windows }) => {
+                    server_windows = windows;
+                    link_status::set(link_status::Link::Connected(machine));
+                }
+                Some(Control::WindowTake) => {
+                    platform.release_all();
+                    crate::window::toggle(server_windows.then(|| conn.clone()), &machine);
+                }
                 // Responde daqui, do loop que injeta: a conexão viva sozinha não mostra que a entrada é aplicada.
                 Some(Control::Ping { n }) => {
                     let pong = Control::Pong { n, motion: last_seq.unwrap_or(0) };
@@ -196,7 +207,7 @@ async fn session<P: Platform>(link: Link, hello: &Control, platform: &mut P) -> 
                 // Lista vazia é estado passageiro durante a reconfiguração do sistema.
                 let now = platform.monitors();
                 if !now.is_empty() && now != current {
-                    if write_control(&mut control_tx, &Control::Hello { machine: machine.clone(), monitors: now.clone(), version: Some(mousex_core::proto::VERSION.into()) }).await.is_err() { break; }
+                    if write_control(&mut control_tx, &Control::Hello { machine: machine.clone(), monitors: now.clone(), version: Some(mousex_core::proto::VERSION.into()), windows: crate::window::enabled() }).await.is_err() { break; }
                     platform.set_monitors(&now);
                     current = now;
                 }
@@ -217,6 +228,7 @@ async fn session<P: Platform>(link: Link, hello: &Control, platform: &mut P) -> 
     }
     reader.abort();
     clip_reader.abort();
+    windows.abort();
     let rejected = matches!(conn.close_reason(), Some(quinn::ConnectionError::ApplicationClosed(ref close)) if close.error_code == quinn::VarInt::from_u32(REJECTED));
     conn.close(0u32.into(), b"fim");
     rejected
@@ -299,6 +311,7 @@ mod tests {
             machine: "win2".into(),
             monitors: vec![MonitorInfo { id: "d1".into(), x: 0, y: 0, width: 1920, height: 1080, scale: 1.0 }],
             version: Some(mousex_core::proto::VERSION.into()),
+            windows: false,
         }
     }
 
@@ -381,7 +394,8 @@ mod tests {
             Control::Hello {
                 machine: "win2".into(),
                 monitors: moved,
-                version: Some(mousex_core::proto::VERSION.into())
+                version: Some(mousex_core::proto::VERSION.into()),
+                windows: false
             }
         );
         wait_for(&fake, "monitores -1080").await;

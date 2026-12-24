@@ -35,6 +35,7 @@ pub const INPUT_MARKER: usize = 0x4d58524d;
 pub const MAX_CLIPBOARD_UNITS: usize = 10 * 1024 * 1024;
 
 mod access;
+mod away;
 mod clip_files;
 mod clip_image;
 mod display;
@@ -137,6 +138,8 @@ pub enum Hotkey {
     Jump(u8),
     /// Scroll Lock: prende o cursor na tela atual.
     ToggleLock,
+    /// Ctrl+Alt+Shift+Enter: leva a janela ativa ao outro computador, ou a devolve.
+    Window,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,14 +153,19 @@ pub enum TrayCommand {
     Jump(u8),
 }
 
+mod helper;
 mod identify;
+mod mirror;
 mod panel;
 mod power;
 mod shell;
 mod tray;
 pub use access::{as_standard_user, create_private_dir, free_space};
+pub use away::{hide_window, show_all_windows, show_window};
 pub use display::set_monitor_positions;
+pub use helper::{spawn_standard, StandardChild};
 pub use identify::{show_identify, IdentifyScreen};
+pub use mirror::{active_window, give_back_mirror};
 pub use panel::{show_panel, Cancel, Frame, Poll};
 pub use power::{keep_awake, lock_workstation};
 pub use resilience::KillOnCloseJob;
@@ -197,11 +205,13 @@ impl Modifiers {
         self.bits & 0b11 != 0 && self.bits & 0b1100 != 0 && self.bits & 0b11_0000 != 0
     }
 
-    /// Atalho que o hook engole (não chega ao app local nem ao remoto): Ctrl+Alt+Shift+1…9 e Scroll Lock.
+    /// Atalho que o hook engole (não chega ao app local nem ao remoto): Ctrl+Alt+Shift+1…9,
+    /// Ctrl+Alt+Shift+Enter e Scroll Lock.
     pub fn hotkey(&self, scancode: u16, extended: bool) -> Option<Hotkey> {
         match (scancode, extended) {
             (0x46, false) => Some(Hotkey::ToggleLock),
             (0x02..=0x0A, false) if self.all_held() => Some(Hotkey::Jump((scancode - 1) as u8)),
+            (0x1C, false) if self.all_held() => Some(Hotkey::Window),
             _ => None,
         }
     }
@@ -210,7 +220,7 @@ impl Modifiers {
 /// Teclas de atalho engolidas: a soltura só é engolida se o aperto foi, e a repetição não dispara de novo.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HotkeyLatch {
-    /// Bit por tecla de atalho apertada e engolida (1…9 e Scroll Lock).
+    /// Bit por tecla de atalho apertada e engolida (1…9, Scroll Lock e Enter).
     held: u16,
 }
 
@@ -219,6 +229,7 @@ impl HotkeyLatch {
         match (scancode, extended) {
             (0x02..=0x0A, false) => Some(1 << (scancode - 2)),
             (0x46, false) => Some(1 << 9),
+            (0x1C, false) => Some(1 << 10),
             _ => None,
         }
     }
@@ -1376,8 +1387,11 @@ mod tests {
         assert_eq!(mods.hotkey(0x02, false), Some(Hotkey::Jump(1)));
         assert_eq!(mods.hotkey(0x0A, false), Some(Hotkey::Jump(9)));
         assert_eq!(mods.hotkey(0x0B, false), None, "0 não é máquina");
+        assert_eq!(mods.hotkey(0x1C, false), Some(Hotkey::Window), "Enter leva a janela");
+        assert_eq!(mods.hotkey(0x1C, true), None, "Enter do teclado numérico é só Enter");
         mods.key(0x38, false, false);
         assert_eq!(mods.hotkey(0x02, false), None, "sem Alt não dispara");
+        assert_eq!(mods.hotkey(0x1C, false), None, "Enter sozinho é só Enter");
     }
 
     #[test]

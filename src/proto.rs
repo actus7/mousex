@@ -27,6 +27,9 @@ pub enum Control {
         /// Versão do MouseX do cliente, para o menu do servidor. Clientes antigos não enviam.
         #[serde(default)]
         version: Option<String>,
+        /// Aceita janelas de outro computador e pode mandar as suas (`window.rs`). Versões antigas não enviam.
+        #[serde(default)]
+        windows: bool,
     },
     /// Servidor → cliente: cursor entrou; coordenadas locais do monitor.
     Enter {
@@ -66,7 +69,13 @@ pub enum Control {
     /// Versões antigas não enviam; quem não conhece a mensagem a pula (`read_known`).
     Server {
         machine: String,
+        /// Como em `Hello`.
+        #[serde(default)]
+        windows: bool,
     },
+    /// Servidor → cliente: mandar para cá a janela ativa daí, ou devolver a que estiver em uso no espelho.
+    /// Sai só do atalho no teclado do usuário; o cliente não tem como pedir uma janela do servidor.
+    WindowTake,
     /// Servidor → cliente a cada poucos segundos: o cliente responde com `Pong` do loop que injeta.
     /// Cliente antigo pula a variante (`read_known`) e nunca responde: o servidor não vigia quem não responde.
     Ping {
@@ -167,6 +176,7 @@ mod tests {
                 machine: "win2".into(),
                 monitors: vec![MonitorInfo { id: "m1".into(), x: -1920, y: 0, width: 1920, height: 1080, scale: 1.5 }],
                 version: Some("1.4.0".into()),
+                windows: true,
             },
             Control::Enter { monitor_id: "m1".into(), x: 0, y: 333 },
             Control::Leave,
@@ -179,6 +189,8 @@ mod tests {
             Control::Identify { screens: vec![("m1".into(), 1), ("m2".into(), 2)] },
             Control::Ping { n: 7 },
             Control::Pong { n: 7, motion: 42 },
+            Control::Server { machine: "NOTE".into(), windows: true },
+            Control::WindowTake,
         ]
     }
 
@@ -207,7 +219,12 @@ mod tests {
 
     #[tokio::test]
     async fn control_acima_de_64k_rejeitado() {
-        let huge = Control::Hello { machine: "x".repeat(MAX_CONTROL_BYTES + 1), monitors: vec![], version: None };
+        let huge = Control::Hello {
+            machine: "x".repeat(MAX_CONTROL_BYTES + 1),
+            monitors: vec![],
+            version: None,
+            windows: false,
+        };
         let (mut a, _b) = tokio::io::duplex(1024);
         assert!(write_control(&mut a, &huge).await.is_err());
         let header = ((MAX_CONTROL_BYTES + 1) as u32).to_le_bytes();
@@ -216,10 +233,12 @@ mod tests {
     }
 
     #[test]
-    fn hello_de_cliente_antigo_chega_sem_versao() {
+    fn par_antigo_chega_sem_versao_e_sem_levar_janelas() {
         let old = r#"{"Hello":{"machine":"mac","monitors":[]}}"#;
         let hello: Control = serde_json::from_str(old).expect("hello antigo");
-        assert_eq!(hello, Control::Hello { machine: "mac".into(), monitors: vec![], version: None });
+        assert_eq!(hello, Control::Hello { machine: "mac".into(), monitors: vec![], version: None, windows: false });
+        let server: Control = serde_json::from_str(r#"{"Server":{"machine":"note"}}"#).expect("server antigo");
+        assert_eq!(server, Control::Server { machine: "note".into(), windows: false });
     }
 
     #[test]

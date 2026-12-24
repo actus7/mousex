@@ -50,6 +50,7 @@ mod supervisor;
 pub(crate) mod transfer_progress;
 pub(crate) mod transfer_ui;
 pub(crate) mod update;
+pub(crate) mod window;
 
 use config::{Config, Role, data_dir};
 use mousex_core::{
@@ -91,6 +92,7 @@ usage:
   mousex monitor                                        open the live status window
   mousex arrange                                        Linux main computer: open the screen editor
   mousex side left|right [MACHINE]                      Linux main computer: put the other computer on that side
+  mousex windows on|off                                 Windows: move windows between computers (Ctrl+Alt+Shift+Enter)
   mousex update                                        install the newest signed release now, if any
   mousex version                                        print the version
   mousex run                                            run the agent in the foreground";
@@ -110,6 +112,8 @@ pub fn cli_main() {
         #[cfg(target_os = "linux")]
         Some("side") => side::cli(&args[1..]),
         Some("update") => update::update(),
+        #[cfg(windows)]
+        Some("windows") => install::window_sharing(&args[1..]),
         Some("version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -169,6 +173,9 @@ pub fn agent_main() {
         cli_path::ensure_logged();
         update::schedule();
     }
+    // Janelas que um agente encerrado à força deixou escondidas.
+    #[cfg(windows)]
+    mousex_native::show_all_windows();
     monitor::serve_background();
     // O AppKit só mostra o ícone da barra de menus na thread principal, então o agente vai para outra.
     #[cfg(target_os = "macos")]
@@ -280,6 +287,7 @@ async fn run_client(config: Config, identity: DeviceIdentity, dir: std::path::Pa
             machine: machine.clone(),
             monitors: platform::local_monitors(),
             version: Some(mousex_core::proto::VERSION.into()),
+            windows: crate::window::enabled(),
         }
     };
     client::client_loop(endpoint, locate, authorize, hello, platform::Native::new(&monitors)).await;
