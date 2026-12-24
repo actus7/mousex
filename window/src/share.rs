@@ -157,6 +157,14 @@ fn activate(window: HWND) {
     }
 }
 
+/// Pode receber o teclado aqui: à vista, e não um espelho nem outra janela que também está fora (invisível: ativá-la
+/// pareceria que o usuário a escolheu, e ela voltaria sozinha).
+fn usable(window: HWND) -> bool {
+    // SAFETY: consultas sem ponteiros.
+    let shown = unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() };
+    shown && class(window) != MIRROR && !mousex_native::is_away(window.0 as isize)
+}
+
 /// Próxima janela de aplicativo abaixo de `window`; sem nenhuma, a área de trabalho.
 fn next_window(window: HWND) -> HWND {
     let mut next = window;
@@ -166,9 +174,7 @@ fn next_window(window: HWND) -> HWND {
             next = below;
             let style = WINDOW_EX_STYLE(GetWindowLongW(next, GWL_EXSTYLE) as u32);
             let plain = !style.contains(WS_EX_TOOLWINDOW) && !style.contains(WS_EX_NOACTIVATE);
-            let own = GetAncestor(next, GA_ROOTOWNER) == window || class(next) == MIRROR;
-            if IsWindowVisible(next).as_bool() && !IsIconic(next).as_bool() && plain && !own && !title(next).is_empty()
-            {
+            if plain && usable(next) && GetAncestor(next, GA_ROOTOWNER) != window && !title(next).is_empty() {
                 return next;
             }
         }
@@ -294,8 +300,7 @@ impl Target {
         // SAFETY: consultas sem ponteiros.
         unsafe {
             if self.owns(GetForegroundWindow()) {
-                let usable = |w: &HWND| IsWindowVisible(*w).as_bool() && !IsIconic(*w).as_bool() && class(*w) != MIRROR;
-                let to = self.previous.filter(usable).unwrap_or_else(|| next_window(self.window));
+                let to = self.previous.filter(|w| usable(*w)).unwrap_or_else(|| next_window(self.window));
                 activate(to);
             }
         }

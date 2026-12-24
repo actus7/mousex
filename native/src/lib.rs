@@ -161,7 +161,7 @@ mod power;
 mod shell;
 mod tray;
 pub use access::{as_standard_user, create_private_dir, free_space};
-pub use away::{hide_window, show_all_windows, show_window};
+pub use away::{hide_window, is_away, show_all_windows, show_window};
 pub use display::set_monitor_positions;
 pub use helper::{spawn_standard, StandardChild};
 pub use identify::{show_identify, IdentifyScreen};

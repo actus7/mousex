@@ -32,7 +32,7 @@ pub fn hide_window(window: isize, clickable: bool) -> bool {
     // SAFETY: estilos e propriedade de uma janela, sem ponteiros além de textos estáticos.
     unsafe {
         let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
-        if GetPropW(window, MARK).is_null() {
+        if !is_away(window as isize) {
             if style & WS_EX_LAYERED != 0 {
                 return false;
             }
@@ -52,6 +52,12 @@ pub fn hide_window(window: isize, clickable: bool) -> bool {
         order(window, HWND_TOPMOST);
     }
     true
+}
+
+/// A janela está em uso em outro computador (invisível aqui)?
+pub fn is_away(window: isize) -> bool {
+    // SAFETY: consulta com texto estático.
+    !unsafe { GetPropW(window as HWND, MARK) }.is_null()
 }
 
 /// Desfaz `hide_window`; numa janela que não foi escondida, não faz nada.
@@ -105,8 +111,7 @@ mod tests {
     }
 
     fn marked(window: HWND) -> bool {
-        // SAFETY: consulta com texto estático.
-        !unsafe { GetPropW(window, MARK) }.is_null()
+        is_away(window as isize)
     }
 
     #[test]
