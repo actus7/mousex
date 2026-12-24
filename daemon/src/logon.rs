@@ -112,6 +112,7 @@ async fn network_loop(endpoint: &quinn::Endpoint, config: &Config, dir: &std::pa
                     machine: config.machine.clone(),
                     monitors: monitors.clone(),
                     version: Some(mousex_core::proto::VERSION.into()),
+                    windows: false,
                 };
                 if write_control(&mut link.control_tx, &hello).await.is_ok() {
                     let started = std::time::Instant::now();
@@ -196,7 +197,7 @@ async fn input_session(
             _ = poll.tick() => {
                 let now = crate::platform::local_monitors();
                 if !now.is_empty() && now != monitors {
-                    if write_control(&mut control_tx, &Control::Hello { machine: machine.clone(), monitors: now.clone(), version: Some(mousex_core::proto::VERSION.into()) }).await.is_err() { break; }
+                    if write_control(&mut control_tx, &Control::Hello { machine: machine.clone(), monitors: now.clone(), version: Some(mousex_core::proto::VERSION.into()), windows: false }).await.is_err() { break; }
                     monitors = now;
                 }
                 None

@@ -852,6 +852,7 @@ mod tests {
             server_fingerprint: paired.map(str::to_string),
             remap_modifiers: true,
             auto_update: true,
+            window_sharing: false,
         }
     }
 

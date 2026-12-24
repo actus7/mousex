@@ -8,6 +8,7 @@ pub mod pairing;
 pub mod proto;
 pub mod router;
 pub mod update;
+pub mod window;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

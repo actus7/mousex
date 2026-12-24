@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-24
+
+### Added
+
+- Windows, experimental: use a window of one computer on the other. Press Ctrl+Alt+Shift+Enter to send the active window; both computers need this version. The program keeps running where it was; the other computer shows it live, with mouse, keyboard, menus and dialogs. **Give back** (or the same shortcut) returns it, choosing it in the taskbar of its own computer does too, and the X asks the real window to close. If the connection drops, the window goes back to its computer and is never closed. `mousex windows off` turns the feature off on a computer.
+
 ## [1.5.9] - 2026-12-23
 
 ### Changed
@@ -234,7 +240,8 @@ First public release.
   and Windows reserved names, and a Windows data folder writable only by
   Administrators.
 
-[Unreleased]: https://github.com/actus7/mousex/compare/v1.5.9...HEAD
+[Unreleased]: https://github.com/actus7/mousex/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/actus7/mousex/compare/v1.5.9...v1.6.0
 [1.5.9]: https://github.com/actus7/mousex/compare/v1.5.8...v1.5.9
 [1.5.8]: https://github.com/actus7/mousex/compare/v1.5.7...v1.5.8
 [1.5.7]: https://github.com/actus7/mousex/compare/v1.5.6...v1.5.7

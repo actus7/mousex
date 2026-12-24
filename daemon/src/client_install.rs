@@ -50,6 +50,7 @@ pub fn save_role(role: Role, machine: &str) -> Result<(), Box<dyn Error>> {
             .flatten(),
         auto_update: previous.as_ref().is_none_or(|c| c.auto_update),
         remap_modifiers: previous.as_ref().is_none_or(|c| c.remap_modifiers),
+        window_sharing: previous.as_ref().is_none_or(|c| c.window_sharing),
     };
     Ok(config.save(&data)?)
 }

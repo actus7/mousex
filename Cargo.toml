@@ -24,14 +24,14 @@ mdns-sd = "0.13"
 sys-locale = "0.3"
 
 [workspace.package]
-version = "1.5.9"
+version = "1.6.0"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/actus7/mousex"
 authors = ["Alex Schmitt", "Sergio Goncalves Neto Junior"]
 rust-version = "1.88"
 
 [workspace]
-members = [".", "native", "daemon", "platform-macos", "platform-linux"]
+members = [".", "native", "daemon", "window", "platform-macos", "platform-linux"]
 resolver = "3"
 
 [profile.release]

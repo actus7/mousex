@@ -19,7 +19,7 @@ const SIGNATURE: &str = "SHA256SUMS.sig";
 #[cfg(windows)]
 const PACKAGE: &str = "MouseX-windows-x64.zip";
 // Quem copia é a versão JÁ instalada: um binário novo precisa entrar aqui uma versão antes de ir no pacote.
-// `mousex-window` ainda não existe; ausente do pacote, é ignorado.
+// O que não vier no pacote (`mousex-window` no Mac e no Linux) é ignorado.
 #[cfg(windows)]
 const FILES: &[&str] =
     &["mousex.exe", "mousex-agent.exe", "mousex-window.exe", "mousex-editor.exe", "WebView2Loader.dll"];

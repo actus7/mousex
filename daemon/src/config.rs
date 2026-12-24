@@ -22,6 +22,9 @@ pub struct Config {
     /// Instala sozinho as releases novas e assinadas. `false` trava a versão (ambiente corporativo).
     #[serde(default = "enabled")]
     pub auto_update: bool,
+    /// Levar janelas entre computadores (`mousex windows on|off`). Uma janela só sai pelo atalho do usuário.
+    #[serde(default = "enabled")]
+    pub window_sharing: bool,
 }
 
 fn enabled() -> bool {
@@ -88,6 +91,7 @@ mod tests {
             server_fingerprint: Some("ab".into()),
             remap_modifiers: true,
             auto_update: true,
+            window_sharing: false,
         };
         config.save(&dir).expect("salvar");
         let loaded = Config::load(&dir).expect("carregar");
@@ -103,7 +107,10 @@ mod tests {
         let old = r#"{"role":"Client","machine":"mac","server_fingerprint":null,"remap_modifiers":true}"#;
         let config: Config = serde_json::from_str(old).expect("config 1.0");
         assert!(config.auto_update);
+        assert!(config.window_sharing, "quem atualiza já recebe o recurso ligado");
         let off: Config = serde_json::from_str(&old.replace("}", r#","auto_update":false}"#)).expect("desligada");
         assert!(!off.auto_update);
+        let off: Config = serde_json::from_str(&old.replace("}", r#","window_sharing":false}"#)).expect("sem janelas");
+        assert!(!off.window_sharing, "a escolha de desligar vale depois de atualizar");
     }
 }

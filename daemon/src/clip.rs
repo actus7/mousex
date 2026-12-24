@@ -87,7 +87,7 @@ async fn send_files(conn: &quinn::Connection, paths: Vec<PathBuf>) -> Option<()>
     let transfer = async {
         let mut stream = conn.open_uni().await.ok()?;
         // Arquivos grandes cedem a vez ao controle e ao clipboard de texto.
-        let _ = stream.set_priority(-1);
+        let _ = stream.set_priority(-2);
         stream.write_all(&[KIND_FILES]).await.ok()?;
         stream.write_all(&(body.len() as u32).to_le_bytes()).await.ok()?;
         stream.write_all(&body).await.ok()?;

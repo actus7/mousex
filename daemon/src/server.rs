@@ -148,6 +148,8 @@ struct Client {
     seq: u32,
     /// Versão do MouseX que o cliente informou no Hello (`None` em versões antigas).
     version: Option<String>,
+    /// Aceita e manda janelas (`window.rs`).
+    windows: bool,
     watch: Watch,
 }
 
@@ -345,7 +347,7 @@ fn close_reason(conn: &quinn::Connection) -> String {
 /// Autoriza (allowlist ou pareamento com diálogo) e cuida das tasks de I/O de um cliente.
 async fn serve_client(link: Link, tx: mpsc::UnboundedSender<Msg>, dir: PathBuf, home: String) {
     let Link { conn, peer_fingerprint, mut control_tx, mut control_rx } = link;
-    let Ok(Ok(Control::Hello { machine: claimed, monitors, version })) =
+    let Ok(Ok(Control::Hello { machine: claimed, monitors, version, windows })) =
         tokio::time::timeout(HELLO_TIMEOUT, read_control(&mut control_rx)).await
     else {
         conn.close(1u32.into(), b"hello ausente");
@@ -358,7 +360,10 @@ async fn serve_client(link: Link, tx: mpsc::UnboundedSender<Msg>, dir: PathBuf, 
         return;
     };
     // Nome deste servidor para o ícone do cliente (Mac e Linux); se a escrita falhar, a conexão já caiu.
-    if write_control(&mut control_tx, &Control::Server { machine: home.clone() }).await.is_err() {
+    if write_control(&mut control_tx, &Control::Server { machine: home.clone(), windows: crate::window::enabled() })
+        .await
+        .is_err()
+    {
         conn.close(1u32.into(), b"escrita");
         return;
     }
@@ -376,7 +381,16 @@ async fn serve_client(link: Link, tx: mpsc::UnboundedSender<Msg>, dir: PathBuf, 
     let ids = monitors.iter().map(|m| m.id.clone()).collect();
     let _ = tx.send(Msg::Connected {
         machine: machine.clone(),
-        client: Client { conn: conn.clone(), control, ids, monitors, seq: 0, version, watch: Watch::default() },
+        client: Client {
+            conn: conn.clone(),
+            control,
+            ids,
+            monitors,
+            seq: 0,
+            version,
+            windows,
+            watch: Watch::default(),
+        },
     });
     let clip_conn = conn.clone();
     let clip_tx = tx.clone();
@@ -395,6 +409,7 @@ async fn serve_client(link: Link, tx: mpsc::UnboundedSender<Msg>, dir: PathBuf, 
             });
         }
     });
+    let window_task = tokio::spawn(crate::window::receive(conn.clone()));
     while let Ok(message) = mousex_core::proto::read_known(&mut control_rx).await {
         match message {
             Control::Hello { monitors, .. } => {
@@ -407,6 +422,7 @@ async fn serve_client(link: Link, tx: mpsc::UnboundedSender<Msg>, dir: PathBuf, 
         }
     }
     clip_task.abort();
+    window_task.abort();
     log(&format!("client disconnected: {machine} ({})", close_reason(&conn)));
     let _ = tx.send(Msg::Disconnected { machine, id });
 }
@@ -662,6 +678,7 @@ impl State {
             }
             Event::Tray(TrayCommand::Arrange) => self.open_editor(),
             Event::Hotkey(Hotkey::Jump(n)) | Event::Tray(TrayCommand::Jump(n)) => self.jump(n),
+            Event::Hotkey(Hotkey::Window) => self.move_window(),
             Event::Hotkey(Hotkey::ToggleLock) | Event::Tray(TrayCommand::LockCursor) => {
                 let locked = !self.router.locked();
                 self.router.set_locked(locked);
@@ -670,6 +687,7 @@ impl State {
             }
             Event::Tray(TrayCommand::Pause) => {
                 self.paused = !self.paused;
+                crate::window::set_paused(self.paused);
                 if self.paused {
                     let action = self.router.force_home();
                     self.apply(action);
@@ -829,11 +847,13 @@ impl State {
                 }
                 os::set_suppress(false);
                 os::set_cursor(global_x, global_y);
+                crate::window::cursor_here(true);
             }
         }
     }
 
     fn enter(&mut self, machine: &str, monitor_id: &str, x: i32, y: i32) {
+        crate::window::cursor_here(false);
         self.remote = Some(machine.into());
         self.cursor = (monitor_id.into(), x, y);
         if let Some(client) = self.clients.get(machine) {
@@ -1012,6 +1032,28 @@ impl State {
         }
         let action = self.router.jump_to(&target);
         self.apply(action);
+    }
+
+    /// Ctrl+Alt+Shift+Enter: leva a janela ativa ao outro computador, ou a devolve se for um espelho. Com o cursor
+    /// num cliente, a janela é a dele e vem para cá.
+    fn move_window(&self) {
+        if self.paused {
+            return;
+        }
+        if let Some(client) = self.focused() {
+            if client.windows && crate::window::enabled() {
+                client.send(Control::WindowTake);
+            } else {
+                log("window: moving windows is off here or on the other computer (mousex windows on)");
+            }
+            return;
+        }
+        // shortcut: com vários clientes, vai para o primeiro da esquerda que aceita; o arraste vai escolher pela borda.
+        let target = machines_in_order(&self.layout)
+            .iter()
+            .find_map(|machine| self.clients.get(machine).filter(|client| client.windows))
+            .map(|client| client.conn.clone());
+        crate::window::toggle(target, &self.home);
     }
 
     /// Usuário ativo há pouco: esta máquina e as outras não bloqueiam a tela por inatividade.

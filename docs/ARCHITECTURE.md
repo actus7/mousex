@@ -29,6 +29,7 @@ flowchart TB
 | `mousex-platform-macos` | `platform-macos/` | macOS backend. Event injection with CoreGraphics, display detection, pasteboard access (text, PNG, TIFF), accessibility checks, and the keyboard-layout check. |
 | `mousex-platform-linux` | `platform-linux/` | Linux backend. Input injection with XTest on X11, or with the RemoteDesktop portal and libei on Wayland, input capture for the main computer with the InputCapture portal and libei as receiver (`capture.rs`), display detection with RandR, the X11 clipboard (text, PNG, file lists) with XFixes change notifications, and the pairing dialog, lock and keep-awake through `zenity`/`kdialog`, `loginctl` and D-Bus. |
 | `mousex` | `daemon/` | The product itself. The `mousex` CLI, the `mousex-agent` background process, the client and server state machines, clipboard and file transfer (`clip.rs`), the Windows installer (`install.rs`), the macOS and Linux installers (`mac_install.rs`, `linux_install.rs`, sharing `client_install.rs`), the status window (`monitor.rs`), and on a Linux main computer the side command and the screen editor (`side.rs`, `arrange.rs`). |
+| `mousex-window` | `window/` | Helper process for moving a window to another computer (Windows only for now): `share` captures the window and applies the input, `view` shows the mirror. It has no network code. |
 | `mousex-app` | `app/src-tauri/` | The **Arrange screens** editor: a Tauri window with a React front end (`app/src/`). It only runs while open. It is a separate Cargo workspace. |
 
 Platform-specific code is isolated behind traits. The daemon has a `Platform` trait for the client side (keys, buttons, motion, clipboard, lock, keep-awake, monitors), and the server has its own event loop that consumes hook events.
@@ -175,6 +176,16 @@ A receiver ignores a packet that is not newer than the last one it applied. Comp
 | `3` | Files | JSON manifest, then the bytes of each file in manifest order | Manifest 4 MiB; 2 GiB total; 10,000 entries |
 
 A file transfer sends the manifest (paths and sizes) first, then the contents. If a file shrinks during the copy, the sender aborts, and the receiver discards the partial copy. Transfers have a timeout that grows with the size of the copy.
+
+### Window streams
+
+Each window moved to another computer uses its own **bidirectional** stream, opened by the computer that owns the window, with priority `-1` (file copies use `-2`). It starts with the bytes `0x57 0x01`. The rest is `src/window.rs`: H.264 frames one way; acknowledgements, input, resize, give back and close the other way. The agents only relay bytes between the stream and `mousex-window`, over its stdin and stdout.
+
+- **Pacing.** At most two frames are unacknowledged. A newer image waits and replaces the older one before encoding, so delay never builds up and the mouse keeps its share of the network.
+- **The original window** stays invisible and click-through while it is away. Sending it behind other windows would not work: Chromium-based programs stop drawing when fully covered. A window property records its previous style, and the agent restores every marked window when it starts.
+- **Focus.** The mirror owns the real window only while it is active and the cursor is on that computer (`Enter`, `Leave`, or a local click). Otherwise the original lets clicks through and hands the keyboard to the previous window. Choosing the original in its own computer (taskbar, Alt+Tab) brings it back.
+- **Privileges.** `view` decodes data from another computer, so it runs with a restricted, medium-integrity token. `share` keeps the agent's rights to reach windows of elevated programs.
+- **Consent.** Each computer can turn the feature off (`mousex windows off`, `window_sharing` in `config.json`), and `Hello` and `Server` announce it. A window leaves the main computer only by the shortcut on its keyboard. With the cursor on a client, the shortcut sends `WindowTake`, so a main computer can bring the active window of a client it already controls; a client cannot ask for one. **Pause sharing** returns every window. Input is applied only to that window and its own menus and dialogs, and the Windows key is never forwarded.
 
 ## Screen layout and routing
 
