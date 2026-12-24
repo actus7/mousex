@@ -11,8 +11,8 @@ use std::{
     io::{self, BufReader, BufWriter},
     sync::{
         OnceLock,
-        atomic::{AtomicI32, AtomicIsize, Ordering},
-        mpsc::{self, Receiver, Sender},
+        atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering},
+        mpsc::{self, Receiver, Sender, SyncSender},
     },
     thread,
 };
@@ -33,6 +33,10 @@ const VIDEO_CLASS: PCWSTR = w!("MouseXMirrorVideo");
 const WM_GIVE_BACK: u32 = WM_APP + 1;
 /// A origem encerrou ou a ligação caiu.
 const WM_FINISHED: u32 = WM_APP + 2;
+/// O cursor chegou a este computador ou foi para outro.
+const WM_IN_USE: u32 = WM_APP + 3;
+/// Quadros à espera do decodificador; com a fila cheia a leitura para e o atraso volta até a origem.
+const QUEUE: usize = 8;
 const GIVE_BACK_ID: usize = 1;
 /// Altura da faixa do botão Devolver, a 96 DPI.
 const STRIP: i32 = 34;
@@ -47,7 +51,11 @@ enum Render {
 /// Um espelho por processo: o procedimento da janela alcança o estado por aqui.
 struct Shared {
     out: Sender<FromMirror>,
-    render: Sender<Render>,
+    render: SyncSender<Render>,
+    /// Janela ativa aqui, e cursor (ou clique) neste computador: só com os dois o espelho manda na janela real.
+    active: AtomicBool,
+    in_use: AtomicBool,
+    focused: AtomicBool,
     top: AtomicIsize,
     video: AtomicIsize,
     button: AtomicIsize,
@@ -60,6 +68,13 @@ static SHARED: OnceLock<Shared> = OnceLock::new();
 impl Shared {
     fn say(&self, message: FromMirror) {
         let _ = self.out.send(message);
+    }
+    /// Conta à origem quando o espelho passa a estar em uso ou deixa de estar.
+    fn refocus(&self) {
+        let focused = self.active.load(Ordering::Relaxed) && self.in_use.load(Ordering::Relaxed);
+        if self.focused.swap(focused, Ordering::Relaxed) != focused {
+            self.say(FromMirror::Focus(focused));
+        }
     }
     fn image(&self) -> (i32, i32) {
         (self.image.0.load(Ordering::Relaxed), self.image.1.load(Ordering::Relaxed))
@@ -94,7 +109,8 @@ fn layout(shared: &Shared, top: HWND) {
         let _ = MoveWindow(handle(&shared.button), margin, margin, strip * 4, strip - 2 * margin, true);
         let _ = MoveWindow(handle(&shared.video), 0, strip, width, (height - strip).max(1), true);
     }
-    let _ = shared.render.send(Render::Resized);
+    // Fila cheia: o próximo quadro já confere o tamanho.
+    let _ = shared.render.try_send(Render::Resized);
 }
 
 /// Tamanho da área de vídeo depois que o usuário soltou a borda (ou maximizou): a janela real acompanha.
@@ -120,7 +136,11 @@ unsafe extern "system" fn top_proc(window: HWND, message: u32, w: WPARAM, l: LPA
         WM_EXITSIZEMOVE => ask_resize(shared),
         WM_ACTIVATE => {
             let active = w.0 & 0xffff != 0;
-            shared.say(FromMirror::Focus(active));
+            shared.active.store(active, Ordering::Relaxed);
+            if active {
+                shared.in_use.store(true, Ordering::Relaxed);
+            }
+            shared.refocus();
             if active {
                 // SAFETY: filho deste processo.
                 let _ = unsafe { SetFocus(Some(handle(&shared.video))) };
@@ -128,6 +148,10 @@ unsafe extern "system" fn top_proc(window: HWND, message: u32, w: WPARAM, l: LPA
         }
         WM_COMMAND if w.0 & 0xffff == GIVE_BACK_ID => shared.say(FromMirror::Return),
         WM_GIVE_BACK => shared.say(FromMirror::Return),
+        WM_IN_USE => {
+            shared.in_use.store(w.0 != 0, Ordering::Relaxed);
+            shared.refocus();
+        }
         // O X é um pedido: o espelho só some quando a janela real fechar.
         WM_CLOSE => shared.say(FromMirror::Close),
         WM_DPICHANGED => {
@@ -172,6 +196,10 @@ unsafe extern "system" fn video_proc(window: HWND, message: u32, w: WPARAM, l: L
             } else if w.0 & 0x73 == 0 {
                 let _ = ReleaseCapture();
             }
+        }
+        if down {
+            shared.in_use.store(true, Ordering::Relaxed);
+            shared.refocus();
         }
         let (x, y) = point(shared, window, l);
         shared.say(FromMirror::Button { button: code, down, x, y });
@@ -328,7 +356,8 @@ impl Screen {
         Ok(())
     }
 
-    fn resize(&mut self, window: HWND) -> windows::core::Result<()> {
+    /// Ajusta a saída ao tamanho atual do espelho.
+    fn fit_window(&mut self, window: HWND) -> windows::core::Result<()> {
         let (width, height) = client(window);
         let size = (width.max(1) as u32, height.max(1) as u32);
         if size != self.size {
@@ -337,7 +366,7 @@ impl Screen {
             unsafe { self.swapchain.ResizeBuffers(0, size.0, size.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))? };
             self.size = size;
         }
-        self.draw()
+        Ok(())
     }
 
     fn draw(&mut self) -> windows::core::Result<()> {
@@ -363,11 +392,14 @@ fn render(shared: &Shared, frames: Receiver<Render>) -> io::Result<()> {
     for frame in frames {
         match frame {
             Render::Video(video) => {
+                screen.fit_window(window).map_err(failed("video display"))?;
                 screen.show(&video).map_err(failed("video decoder"))?;
                 shared.set_image(video.width, video.height);
                 shared.say(FromMirror::Ack(video.seq));
             }
-            Render::Resized => screen.resize(window).map_err(failed("video display"))?,
+            Render::Resized => {
+                screen.fit_window(window).and_then(|()| screen.draw()).map_err(failed("video display"))?;
+            }
         }
     }
     Ok(())
@@ -395,10 +427,13 @@ pub fn run() -> io::Result<()> {
         return Err(io::Error::other("the other computer did not describe the window"));
     };
     let caption = move |title: &str| format!("{title} — {machine}");
-    let ((out, messages), (render_tx, frames)) = (mpsc::channel(), mpsc::channel());
+    let ((out, messages), (render_tx, frames)) = (mpsc::channel(), mpsc::sync_channel(QUEUE));
     let shared = SHARED.get_or_init(|| Shared {
         out,
         render: render_tx,
+        active: AtomicBool::new(false),
+        in_use: AtomicBool::new(true),
+        focused: AtomicBool::new(false),
         top: AtomicIsize::new(0),
         video: AtomicIsize::new(0),
         button: AtomicIsize::new(0),

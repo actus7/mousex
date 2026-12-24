@@ -687,6 +687,7 @@ impl State {
             }
             Event::Tray(TrayCommand::Pause) => {
                 self.paused = !self.paused;
+                crate::window::set_paused(self.paused);
                 if self.paused {
                     let action = self.router.force_home();
                     self.apply(action);
@@ -846,11 +847,13 @@ impl State {
                 }
                 os::set_suppress(false);
                 os::set_cursor(global_x, global_y);
+                crate::window::cursor_here(true);
             }
         }
     }
 
     fn enter(&mut self, machine: &str, monitor_id: &str, x: i32, y: i32) {
+        crate::window::cursor_here(false);
         self.remote = Some(machine.into());
         self.cursor = (monitor_id.into(), x, y);
         if let Some(client) = self.clients.get(machine) {
@@ -1034,6 +1037,9 @@ impl State {
     /// Ctrl+Alt+Shift+Enter: leva a janela ativa ao outro computador, ou a devolve se for um espelho. Com o cursor
     /// num cliente, a janela é a dele e vem para cá.
     fn move_window(&self) {
+        if self.paused {
+            return;
+        }
         if let Some(client) = self.focused() {
             if client.windows && crate::window::enabled() {
                 client.send(Control::WindowTake);

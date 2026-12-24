@@ -67,7 +67,7 @@ A user is tricked into confirming a code that belongs to an attacker, or a devic
 - The dialog shows the name and the code of the other device. Confirm only if the same code appears on the other machine.
 
 **Known limit:** version 1.0 has no screen or command to revoke a paired device yet. Removing a device means editing `allowlist.json` in the data folder (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). Adding a revoke command is on the roadmap.
-- Moving a window (Windows only) shows it live on the other computer, which can also use it: treat it like handing over that program. It happens only when you press the shortcut, and `mousex windows off` disables it on that computer, both ways. Another computer cannot ask for a window, and its input reaches only the window you sent and its own menus and dialogs. The part that decodes the received video runs without administrator rights.
+- Moving a window (Windows only) shows it live on the other computer, which can also use it: treat it like handing over that program. It happens only when you press the shortcut, and `mousex windows off` disables it on that computer, both ways. The main computer, which already controls the keyboard and mouse of its clients, can also bring the active window of a client; a client cannot ask the main computer for one. The input reaches only the window you sent and its own menus and dialogs. The part that decodes the received video runs without administrator rights.
 
 ### 4. Tampered update
 

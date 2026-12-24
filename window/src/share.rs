@@ -11,7 +11,7 @@ use mousex_native::{Button, Event as Input, Injector};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, BufReader, BufWriter, Write},
-    sync::mpsc::{self, RecvTimeoutError, Sender},
+    sync::mpsc::{self, RecvTimeoutError, SyncSender},
     thread,
     time::{Duration, Instant},
 };
@@ -20,16 +20,23 @@ use windows::{
         Foundation::*,
         Graphics::{Direct3D11::ID3D11Texture2D, Dwm::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*},
         System::Threading::{AttachThreadInput, GetCurrentThreadId},
-        UI::WindowsAndMessaging::*,
+        UI::{
+            Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput},
+            WindowsAndMessaging::*,
+        },
     },
     core::BOOL,
 };
 
 /// Ritmo de conferir se a janela ainda existe, mudou de título ou abriu um menu.
 const TICK: Duration = Duration::from_millis(40);
+/// Avisos e entrada à espera; com a fila cheia a leitura para, e o atraso volta até o espelho.
+const QUEUE: usize = 256;
 const TITLE_CHARS: usize = 200;
 /// Tecla Windows: abriria o menu Iniciar da origem, fora da janela compartilhada.
 const WINDOWS_KEYS: [u16; 2] = [0xE3, 0xE7];
+/// Classe do espelho (`view.rs`).
+const MIRROR: &str = "MouseXMirror";
 /// Área de trabalho e barra de tarefas não são janelas de aplicativo.
 const SHELL: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
@@ -126,6 +133,49 @@ fn bring_inside(popup: HWND, place: Area, base: Area) -> Area {
     wanted
 }
 
+/// Dá o foco do teclado a uma janela. O Windows só atende quem recebeu a última entrada ou divide a fila com a
+/// janela ativa: um evento de mouse vazio (não mexe nada) e a junção das filas cobrem os dois casos.
+fn activate(window: HWND) {
+    let mut nudge = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    nudge.Anonymous.mi.dwExtraInfo = mousex_native::INPUT_MARKER;
+    for _ in 0..3 {
+        // SAFETY: estrutura completa; o resto são consultas e mudança de foco sem ponteiros, com as filas separadas
+        // logo em seguida.
+        unsafe {
+            SendInput(&[nudge], size_of::<INPUT>() as i32);
+            let (own, front) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), None));
+            let attached = front != 0 && front != own && AttachThreadInput(own, front, true).as_bool();
+            let _ = SetForegroundWindow(window);
+            if attached {
+                let _ = AttachThreadInput(own, front, false);
+            }
+            if GetForegroundWindow() == window {
+                return;
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// Próxima janela de aplicativo abaixo de `window`; sem nenhuma, a área de trabalho.
+fn next_window(window: HWND) -> HWND {
+    let mut next = window;
+    // SAFETY: consultas sem ponteiros; a lista acaba em erro.
+    unsafe {
+        while let Ok(below) = GetWindow(next, GW_HWNDNEXT) {
+            next = below;
+            let style = WINDOW_EX_STYLE(GetWindowLongW(next, GWL_EXSTYLE) as u32);
+            let plain = !style.contains(WS_EX_TOOLWINDOW) && !style.contains(WS_EX_NOACTIVATE);
+            let own = GetAncestor(next, GA_ROOTOWNER) == window || class(next) == MIRROR;
+            if IsWindowVisible(next).as_bool() && !IsIconic(next).as_bool() && plain && !own && !title(next).is_empty()
+            {
+                return next;
+            }
+        }
+        GetShellWindow()
+    }
+}
+
 struct Popup {
     /// `None`: o sistema não deixou capturar esta (raro); não tenta de novo a cada volta.
     capture: Option<Capture>,
@@ -139,6 +189,12 @@ struct Target {
     resized: bool,
     /// Dá para deixá-la invisível; senão ela vai para trás das outras.
     hideable: bool,
+    /// "Sempre visível" de antes, para voltar igual.
+    pinned: bool,
+    /// Janela que estava em uso aqui antes de o espelho tomar o foco.
+    previous: Option<HWND>,
+    /// Outra janela já teve o foco desde que esta saiu da frente: se ele voltar para cá, foi o usuário.
+    left: bool,
     injector: Injector,
     focused: bool,
     pressed: HashSet<u8>,
@@ -155,6 +211,10 @@ impl Target {
             before,
             resized: false,
             hideable: true,
+            // SAFETY: consulta sem ponteiros.
+            pinned: unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0,
+            previous: None,
+            left: false,
             injector: Injector::default(),
             focused: false,
             pressed: HashSet::new(),
@@ -170,19 +230,13 @@ impl Target {
 
     /// Traz para a frente com o foco do teclado. O Windows só deixa quem divide a fila com a janela ativa.
     fn raise(&self) {
-        // SAFETY: consultas e mudança de foco sem ponteiros; as filas são separadas logo em seguida.
-        unsafe {
-            let (own, front) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), None));
-            let attached = front != 0 && front != own && AttachThreadInput(own, front, true).as_bool();
-            let _ = SetForegroundWindow(self.window);
-            if attached {
-                let _ = AttachThreadInput(own, front, false);
-            }
-        }
+        activate(self.window);
         // Mesmo sem o foco, por cima: o clique injetado a ativa. Escondida, ela já está.
         if !self.hideable {
             self.order(HWND_TOPMOST);
-            self.order(HWND_NOTOPMOST);
+            if !self.pinned {
+                self.order(HWND_NOTOPMOST);
+            }
         }
     }
 
@@ -220,13 +274,40 @@ impl Target {
 
     fn focus(&mut self, focused: bool) {
         self.focused = focused;
-        if !focused {
-            self.release();
-        }
-        self.put_away(focused);
         if focused {
+            // SAFETY: consulta sem ponteiros.
+            let front = unsafe { GetForegroundWindow() };
+            if !self.owns(front) {
+                self.previous = Some(front);
+            }
+            self.put_away(true);
             self.raise();
+        } else {
+            self.release();
+            self.put_away(false);
+            self.step_aside();
         }
+    }
+
+    /// Entrega o teclado a outra janela: invisível, esta engoliria o que se digita aqui.
+    fn step_aside(&mut self) {
+        // SAFETY: consultas sem ponteiros.
+        unsafe {
+            if self.owns(GetForegroundWindow()) {
+                let usable = |w: &HWND| IsWindowVisible(*w).as_bool() && !IsIconic(*w).as_bool() && class(*w) != MIRROR;
+                let to = self.previous.filter(usable).unwrap_or_else(|| next_window(self.window));
+                activate(to);
+            }
+        }
+        self.left = false;
+    }
+
+    /// O usuário escolheu a janela neste computador (barra de tarefas, Alt+Tab): quer usá-la aqui.
+    fn wanted_here(&mut self) -> bool {
+        // SAFETY: consulta sem ponteiros.
+        let front = unsafe { GetForegroundWindow() } == self.window;
+        self.left |= !front;
+        !self.focused && self.left && front
     }
 
     fn release(&mut self) {
@@ -353,11 +434,11 @@ struct Stream {
     encoder: Option<Encoder>,
     software: bool,
     pacer: Pacer,
-    tx: Sender<Event>,
+    tx: SyncSender<Event>,
 }
 
 impl Stream {
-    fn new(window: HWND, tx: Sender<Event>) -> io::Result<Self> {
+    fn new(window: HWND, tx: SyncSender<Event>) -> io::Result<Self> {
         let gpu = Gpu::new().map_err(failed("graphics card"))?;
         let blender = Blender::new(&gpu).map_err(failed("graphics card"))?;
         let base = Self::capture(&gpu, window, &tx).map_err(failed("window capture"))?;
@@ -376,9 +457,9 @@ impl Stream {
         })
     }
 
-    fn capture(gpu: &Gpu, window: HWND, tx: &Sender<Event>) -> windows::core::Result<Capture> {
+    fn capture(gpu: &Gpu, window: HWND, tx: &SyncSender<Event>) -> windows::core::Result<Capture> {
         let tx = tx.clone();
-        Capture::new(gpu, window, move || drop(tx.send(Event::Image)))
+        Capture::new(gpu, window, move || drop(tx.try_send(Event::Image)))
     }
 
     /// Acompanha menus e diálogos que abriram, fecharam ou se moveram; `true` se a imagem mudou.
@@ -479,7 +560,7 @@ pub fn run(window: isize, machine: &str) -> io::Result<()> {
     let window = HWND(window as _);
     check(window)?;
     media::start().map_err(failed("video support"))?;
-    let (tx, events) = mpsc::channel();
+    let (tx, events) = mpsc::sync_channel(QUEUE);
     let mut stream = Stream::new(window, tx.clone())?;
     let mut target = Target::new(window);
     let mut out = BufWriter::new(io::stdout().lock());
@@ -503,6 +584,7 @@ pub fn run(window: isize, machine: &str) -> io::Result<()> {
         target.resize(size.width as u32, size.height as u32);
     }
     target.put_away(false);
+    target.step_aside();
     let result = serve(window, &events, &mut stream, &mut target, &mut out, &mut shown);
     // SAFETY: consulta sem ponteiros.
     if unsafe { IsWindow(Some(window)) }.as_bool() {
@@ -561,7 +643,12 @@ fn serve(
                     let _ = ShowWindowAsync(window, SW_SHOWNOACTIVATE);
                 }
             }
+            if target.wanted_here() {
+                return Ok(());
+            }
             push |= stream.track_popups(window);
+            // Um aviso de imagem perdido com a fila cheia não deixa o espelho para trás.
+            push |= stream.update().map_err(failed("window capture"))?;
             let now = title(window);
             if now != *shown {
                 write_message(out, &FromSource::Title(now.clone()))?;

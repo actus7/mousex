@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Windows, experimental: use a window of one computer on the other. Press Ctrl+Alt+Shift+Enter to send the active window; both computers need this version. The program keeps running where it was; the other computer shows it live, with mouse, keyboard, menus and dialogs. **Give back** (or the same shortcut) returns it, and the X asks the real window to close. If the connection drops, the window goes back to its computer and is never closed. `mousex windows off` turns the feature off on a computer.
+- Windows, experimental: use a window of one computer on the other. Press Ctrl+Alt+Shift+Enter to send the active window; both computers need this version. The program keeps running where it was; the other computer shows it live, with mouse, keyboard, menus and dialogs. **Give back** (or the same shortcut) returns it, choosing it in the taskbar of its own computer does too, and the X asks the real window to close. If the connection drops, the window goes back to its computer and is never closed. `mousex windows off` turns the feature off on a computer.
 
 ## [1.5.9] - 2026-12-23
 

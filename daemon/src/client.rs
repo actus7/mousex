@@ -151,6 +151,7 @@ async fn session<P: Platform>(link: Link, hello: &Control, platform: &mut P) -> 
             message = controls.recv() => match message {
                 None => break,
                 Some(Control::Enter { monitor_id, x, y }) => {
+                    crate::window::cursor_here(true);
                     if let Some(i) = index(&current, &monitor_id) { platform.move_to(i, x, y); }
                 }
                 Some(Control::Key { hid, down }) => platform.key(hid, down),
@@ -159,7 +160,10 @@ async fn session<P: Platform>(link: Link, hello: &Control, platform: &mut P) -> 
                     platform.button(button, down);
                 }
                 Some(Control::Wheel { dx, dy }) => platform.wheel(dx, dy),
-                Some(Control::Leave) => platform.release_all(),
+                Some(Control::Leave) => {
+                    platform.release_all();
+                    crate::window::cursor_here(false);
+                }
                 Some(Control::ClipboardPull) => {
                     let current = platform.clipboard_seq();
                     if current != synced {

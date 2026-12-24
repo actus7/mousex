@@ -165,7 +165,7 @@ pub use away::{hide_window, show_all_windows, show_window};
 pub use display::set_monitor_positions;
 pub use helper::{spawn_standard, StandardChild};
 pub use identify::{show_identify, IdentifyScreen};
-pub use mirror::{active_window, find_window, give_back_mirror};
+pub use mirror::{active_window, find_window, give_back_mirror, mirrors_in_use};
 pub use panel::{show_panel, Cancel, Frame, Poll};
 pub use power::{keep_awake, lock_workstation};
 pub use resilience::KillOnCloseJob;

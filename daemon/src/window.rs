@@ -9,10 +9,15 @@ use crate::{
 };
 use mousex_core::window::PREAMBLE;
 use std::{
+    collections::HashSet,
     io::{Read, Write},
+    sync::{
+        LazyLock, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 
 pub const HELPER: &str = if cfg!(windows) { "mousex-window.exe" } else { "mousex-window" };
 /// Janelas abertas ao mesmo tempo (as que saíram e as que chegaram).
@@ -26,6 +31,42 @@ const GRACE: Duration = Duration::from_secs(5);
 
 /// Vagas de `MAX_WINDOWS`; cada uma volta sozinha quando a janela fecha.
 static SLOTS: Semaphore = Semaphore::const_new(MAX_WINDOWS);
+/// Compartilhamento pausado no menu: nenhuma janela vai nem vem.
+static PAUSED: AtomicBool = AtomicBool::new(false);
+static STOP: Notify = Notify::const_new();
+/// Janelas daqui que estão em outro computador.
+static AWAY: LazyLock<Mutex<HashSet<isize>>> = LazyLock::new(Mutex::default);
+
+/// Marca uma janela como fora, uma vez só: duas cópias da mesma disputariam a posição e a visibilidade dela.
+struct Away(isize);
+
+impl Away {
+    fn mark(window: isize) -> Option<Self> {
+        AWAY.lock().unwrap_or_else(PoisonError::into_inner).insert(window).then(|| Self(window))
+    }
+}
+
+impl Drop for Away {
+    fn drop(&mut self) {
+        AWAY.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+    }
+}
+
+/// "Pausar compartilhamento": as janelas em uso voltam para os seus computadores.
+pub fn set_paused(paused: bool) {
+    PAUSED.store(paused, Ordering::Release);
+    if paused {
+        STOP.notify_waiters();
+    }
+}
+
+/// O cursor chegou a este computador ou foi para outro (ver `mousex_native::mirrors_in_use`).
+pub fn cursor_here(here: bool) {
+    #[cfg(windows)]
+    mousex_native::mirrors_in_use(here);
+    #[cfg(not(windows))]
+    let _ = here;
+}
 
 /// O auxiliar em execução, seja como o agente (origem) ou como usuário comum (espelho).
 struct Helper {
@@ -39,6 +80,7 @@ struct Helper {
 #[cfg(windows)]
 mod native {
     use super::{HELPER, Helper};
+    use std::sync::{Mutex, PoisonError};
     use std::{
         io,
         os::windows::process::CommandExt,
@@ -46,6 +88,9 @@ mod native {
         process::{Command, Stdio},
         time::{Duration, Instant},
     };
+
+    /// Um início por vez: os pipes de um auxiliar não podem ser herdados pelo outro, que os manteria abertos.
+    static STARTING: Mutex<()> = Mutex::new(());
 
     pub fn path() -> Option<PathBuf> {
         let path = std::env::current_exe().ok()?.with_file_name(HELPER);
@@ -59,6 +104,7 @@ mod native {
     /// Origem: com os direitos do agente, para também servir a janelas de programas de administrador.
     pub fn share(window: isize, machine: &str) -> io::Result<Helper> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _one = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut child = Command::new(path().ok_or_else(missing)?)
             .args(["share", &window.to_string(), machine])
             .stdin(Stdio::piped())
@@ -91,6 +137,7 @@ mod native {
 
     /// Espelho: como usuário comum, porque interpreta vídeo vindo de outra máquina.
     pub fn view() -> io::Result<Helper> {
+        let _one = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut child = mousex_native::spawn_standard(&path().ok_or_else(missing)?, "view")?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -126,6 +173,9 @@ pub fn toggle(conn: Option<quinn::Connection>, machine: &str) {
     if mousex_native::give_back_mirror(window) {
         return log("window: giving the active one back");
     }
+    if PAUSED.load(Ordering::Acquire) {
+        return log("window: sharing is paused");
+    }
     let Some(conn) = conn.filter(|_| enabled()) else {
         return log("window: moving windows is off here or on the other computer (mousex windows on)");
     };
@@ -142,6 +192,7 @@ pub fn toggle(conn: Option<quinn::Connection>, machine: &str) {
 /// Mostra `window` no outro computador até ela voltar ou fechar.
 #[cfg(windows)]
 async fn send(conn: &quinn::Connection, window: isize, machine: &str) -> std::io::Result<()> {
+    let _away = Away::mark(window).ok_or_else(|| std::io::Error::other("it is already there"))?;
     let _slot = SLOTS.try_acquire().map_err(|_| std::io::Error::other("too many windows open"))?;
     let (mut send, recv) = conn.open_bi().await.map_err(std::io::Error::other)?;
     send.write_all(&PREAMBLE).await?;
@@ -164,7 +215,12 @@ pub async fn receive(conn: quinn::Connection) {
             let mut preamble = [0u8; PREAMBLE.len()];
             let read = tokio::time::timeout(PREAMBLE_TIMEOUT, recv.read_exact(&mut preamble)).await;
             let slot = SLOTS.try_acquire();
-            if !matches!(read, Ok(Ok(()))) || preamble != PREAMBLE || slot.is_err() || !enabled() {
+            if !matches!(read, Ok(Ok(())))
+                || preamble != PREAMBLE
+                || slot.is_err()
+                || !enabled()
+                || PAUSED.load(Ordering::Acquire)
+            {
                 let _ = (send.reset(0u32.into()), recv.stop(0u32.into()));
                 return log("window: refused one from the other computer");
             }
@@ -242,7 +298,9 @@ async fn relay(helper: Helper, mut send: quinn::SendStream, mut recv: quinn::Rec
         tokio::time::sleep(GRACE).await;
     };
     // A rede acabou e o auxiliar não saiu no prazo: `finish` encerra à força.
-    tokio::select! { () = up => {}, () = ended => {} }
+    tokio::select! { () = up => {}, () = ended => {}, () = STOP.notified() => {} }
+    // Na pausa a rede segue viva: soltar a entrada do auxiliar é o que o faz devolver a janela.
+    stop.abort();
     let _ = tokio::task::spawn_blocking(move || finish(GRACE)).await;
 }
 
@@ -338,21 +396,28 @@ mod tests {
         assert!(enabled(), "sem o auxiliar ou desligado");
         let (a, b, _endpoints) = pair().await;
         tokio::spawn(receive(b));
-        let sending = tokio::spawn(async move { send(&a, window, "teste").await });
-        let limit = tokio::time::Instant::now() + Duration::from_secs(10);
-        while mirror().is_none() {
-            assert!(tokio::time::Instant::now() < limit, "o espelho não apareceu");
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        for pause in [false, true] {
+            let conn = a.clone();
+            let sending = tokio::spawn(async move { send(&conn, window, "teste").await });
+            let limit = tokio::time::Instant::now() + Duration::from_secs(10);
+            while mirror().is_none() {
+                assert!(tokio::time::Instant::now() < limit, "o espelho não apareceu");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(!sending.is_finished(), "caiu sozinha");
+            assert!(send(&a, window, "teste").await.is_err(), "a mesma janela não vai duas vezes");
+            if pause {
+                set_paused(true);
+            } else {
+                assert!(mousex_native::give_back_mirror(mirror().expect("espelho vivo")));
+            }
+            let ended = tokio::time::timeout(Duration::from_secs(4), sending).await;
+            ended.expect("não voltou").expect("tarefa").expect("envio");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(mirror().is_none(), "o espelho some (pausa: {pause})");
+            assert!(mousex_native::find_window(None, Some(&title)).is_some(), "a janela real continua aberta");
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        assert!(!sending.is_finished(), "caiu sozinha");
-        assert!(mousex_native::give_back_mirror(mirror().expect("espelho vivo")));
-        tokio::time::timeout(Duration::from_secs(8), sending)
-            .await
-            .expect("não voltou")
-            .expect("tarefa")
-            .expect("envio");
-        assert!(mirror().is_none(), "o espelho some ao devolver");
-        assert!(mousex_native::find_window(None, Some(&title)).is_some(), "a janela real continua aberta");
+        set_paused(false);
     }
 }
