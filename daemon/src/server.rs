@@ -9,13 +9,13 @@ use crate::{
     transfer_ui,
 };
 use mousex_core::{
-    ScreenLayout,
+    Direction, ScreenLayout,
     identity::DeviceIdentity,
     keymap,
     net::{self, Link},
     pairing::{Allowlist, PeerRecord, pairing_code},
     proto::{Control, MonitorInfo, Motion, read_control, write_control},
-    router::{Action, Router, machines_in_order, plausible_delta},
+    router::{Action, Router, machine_toward, machines_in_order, plausible_delta},
     screen_numbers,
 };
 use os::{Button, Event, Hotkey, TrayCommand, TrayStatus};
@@ -388,7 +388,7 @@ async fn serve_client(link: Link, tx: mpsc::UnboundedSender<Msg>, dir: PathBuf, 
             monitors,
             seq: 0,
             version,
-            windows,
+            windows: windows && crate::window::enabled(),
             watch: Watch::default(),
         },
     });
@@ -678,7 +678,7 @@ impl State {
             }
             Event::Tray(TrayCommand::Arrange) => self.open_editor(),
             Event::Hotkey(Hotkey::Jump(n)) | Event::Tray(TrayCommand::Jump(n)) => self.jump(n),
-            Event::Hotkey(Hotkey::Window) => self.move_window(),
+            Event::Hotkey(Hotkey::Window(direction)) => self.move_window(direction),
             Event::Hotkey(Hotkey::ToggleLock) | Event::Tray(TrayCommand::LockCursor) => {
                 let locked = !self.router.locked();
                 self.router.set_locked(locked);
@@ -688,6 +688,7 @@ impl State {
             Event::Tray(TrayCommand::Pause) => {
                 self.paused = !self.paused;
                 crate::window::set_paused(self.paused);
+                self.update_window_arrows();
                 if self.paused {
                     let action = self.router.force_home();
                     self.apply(action);
@@ -848,6 +849,7 @@ impl State {
                 os::set_suppress(false);
                 os::set_cursor(global_x, global_y);
                 crate::window::cursor_here(true);
+                self.update_window_arrows();
             }
         }
     }
@@ -855,6 +857,7 @@ impl State {
     fn enter(&mut self, machine: &str, monitor_id: &str, x: i32, y: i32) {
         crate::window::cursor_here(false);
         self.remote = Some(machine.into());
+        self.update_window_arrows();
         self.cursor = (monitor_id.into(), x, y);
         if let Some(client) = self.clients.get(machine) {
             client.send(Control::Enter { monitor_id: native_id(monitor_id).into(), x, y });
@@ -1017,6 +1020,7 @@ impl State {
         // Trocar barreira logo depois de ligar a captura derrubou o gnome-shell 46 (SIGSEGV): nada de troca a cada
         // Hello; ela só acontece quando o layout muda de verdade (lado, editor).
         os::set_neighbors(&self.layout, &self.home);
+        self.update_window_arrows();
         self.update_tray();
     }
 
@@ -1035,25 +1039,52 @@ impl State {
     }
 
     /// Ctrl+Alt+Shift+Enter: leva a janela ativa ao outro computador, ou a devolve se for um espelho. Com o cursor
-    /// num cliente, a janela é a dele e vem para cá.
-    fn move_window(&self) {
+    /// num cliente, a janela é a dele e vem para cá. Com uma seta, só se houver destino naquele lado.
+    fn move_window(&self, direction: Option<Direction>) {
         if self.paused {
             return;
         }
+        let toward = direction.map(|direction| self.window_target(direction));
+        if toward == Some(None) {
+            return log("window: no computer on that side takes windows");
+        }
         if let Some(client) = self.focused() {
-            if client.windows && crate::window::enabled() {
+            if client.windows {
                 client.send(Control::WindowTake);
             } else {
                 log("window: moving windows is off here or on the other computer (mousex windows on)");
             }
             return;
         }
-        // shortcut: com vários clientes, vai para o primeiro da esquerda que aceita; o arraste vai escolher pela borda.
-        let target = machines_in_order(&self.layout)
-            .iter()
-            .find_map(|machine| self.clients.get(machine).filter(|client| client.windows))
+        // Enter: o primeiro da esquerda que aceita; a seta é que escolhe o lado.
+        // shortcut: um espelho ativo volta sempre à origem dele, mesmo que a seta aponte para um terceiro computador;
+        // levar de um cliente a outro exigiria repassar o stream por aqui.
+        let target = toward
+            .unwrap_or_else(|| machines_in_order(&self.layout).into_iter().find(|machine| self.takes_windows(machine)))
+            .and_then(|machine| self.clients.get(&machine))
             .map(|client| client.conn.clone());
         crate::window::toggle(target, &self.home);
+    }
+
+    fn takes_windows(&self, machine: &str) -> bool {
+        self.clients.get(machine).is_some_and(|client| client.windows)
+    }
+
+    /// Para onde a seta leva a janela ativa do computador em uso. De um cliente, ela só pode vir para cá.
+    fn window_target(&self, direction: Direction) -> Option<String> {
+        match &self.remote {
+            Some(from) if self.takes_windows(from) => {
+                machine_toward(&self.layout, from, direction, |machine| machine == self.home)
+            }
+            Some(_) => None,
+            None => machine_toward(&self.layout, &self.home, direction, |machine| self.takes_windows(machine)),
+        }
+    }
+
+    /// As setas sem destino (ou com o compartilhamento pausado) continuam sendo do programa em uso.
+    fn update_window_arrows(&self) {
+        let has_target = |direction: &Direction| !self.paused && self.window_target(*direction).is_some();
+        crate::window::set_arrows(Direction::ALL.into_iter().filter(has_target));
     }
 
     /// Usuário ativo há pouco: esta máquina e as outras não bloqueiam a tela por inatividade.

@@ -7,7 +7,7 @@ use crate::{
     config::{Config, data_dir},
     log,
 };
-use mousex_core::window::PREAMBLE;
+use mousex_core::{Direction, window::PREAMBLE};
 use std::{
     collections::HashSet,
     io::{Read, Write},
@@ -66,6 +66,14 @@ pub fn cursor_here(here: bool) {
     mousex_native::mirrors_in_use(here);
     #[cfg(not(windows))]
     let _ = here;
+}
+
+/// Lados da mesa com um computador que recebe a janela ativa: só essas setas viram atalho.
+pub fn set_arrows(directions: impl Iterator<Item = Direction>) {
+    #[cfg(windows)]
+    mousex_native::set_window_arrows(directions);
+    #[cfg(not(windows))]
+    let _ = directions;
 }
 
 /// O auxiliar em execução, seja como o agente (origem) ou como usuário comum (espelho).

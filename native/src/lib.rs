@@ -1,6 +1,7 @@
 //! Backend Windows: hooks low-level com supressão sem bloqueio, injeção por scancode/posição absoluta e clipboard.
 #![cfg(windows)]
 
+use mousex_core::Direction;
 use std::{
     collections::BTreeSet,
     io,
@@ -138,8 +139,8 @@ pub enum Hotkey {
     Jump(u8),
     /// Scroll Lock: prende o cursor na tela atual.
     ToggleLock,
-    /// Ctrl+Alt+Shift+Enter: leva a janela ativa ao outro computador, ou a devolve.
-    Window,
+    /// Ctrl+Alt+Shift+Enter (`None`) ou seta: leva a janela ativa ao outro computador, ou a devolve.
+    Window(Option<Direction>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,22 +207,37 @@ impl Modifiers {
     }
 
     /// Atalho que o hook engole (não chega ao app local nem ao remoto): Ctrl+Alt+Shift+1…9,
-    /// Ctrl+Alt+Shift+Enter e Scroll Lock.
+    /// Ctrl+Alt+Shift+Enter, Ctrl+Alt+Shift+setas (ver `HotkeyLatch::arrows`) e Scroll Lock.
     pub fn hotkey(&self, scancode: u16, extended: bool) -> Option<Hotkey> {
         match (scancode, extended) {
             (0x46, false) => Some(Hotkey::ToggleLock),
             (0x02..=0x0A, false) if self.all_held() => Some(Hotkey::Jump((scancode - 1) as u8)),
-            (0x1C, false) if self.all_held() => Some(Hotkey::Window),
+            (0x1C, false) if self.all_held() => Some(Hotkey::Window(None)),
+            _ if self.all_held() => arrow(scancode, extended).map(|direction| Hotkey::Window(Some(direction))),
             _ => None,
         }
+    }
+}
+
+/// Setas dedicadas (as do teclado numérico não contam).
+fn arrow(scancode: u16, extended: bool) -> Option<Direction> {
+    match (scancode, extended) {
+        (0x4B, true) => Some(Direction::Left),
+        (0x4D, true) => Some(Direction::Right),
+        (0x48, true) => Some(Direction::Up),
+        (0x50, true) => Some(Direction::Down),
+        _ => None,
     }
 }
 
 /// Teclas de atalho engolidas: a soltura só é engolida se o aperto foi, e a repetição não dispara de novo.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HotkeyLatch {
-    /// Bit por tecla de atalho apertada e engolida (1…9, Scroll Lock e Enter).
+    /// Bit por tecla de atalho apertada e engolida (1…9, Scroll Lock, Enter e setas).
     held: u16,
+    /// Bit por `Direction` com um computador que recebe janelas. As outras setas seguem para o programa:
+    /// Ctrl+Alt+Shift+seta também é seleção em coluna em editores de código.
+    arrows: u8,
 }
 
 impl HotkeyLatch {
@@ -230,7 +246,7 @@ impl HotkeyLatch {
             (0x02..=0x0A, false) => Some(1 << (scancode - 2)),
             (0x46, false) => Some(1 << 9),
             (0x1C, false) => Some(1 << 10),
-            _ => None,
+            _ => arrow(scancode, extended).map(|direction| 1 << (11 + direction as u16)),
         }
     }
 
@@ -246,6 +262,7 @@ impl HotkeyLatch {
             return (true, None);
         }
         match modifiers.hotkey(scancode, extended) {
+            Some(Hotkey::Window(Some(direction))) if self.arrows & 1 << direction as u8 == 0 => (false, None),
             Some(hotkey) => {
                 self.held |= bit;
                 (true, Some(hotkey))
@@ -691,10 +708,17 @@ static SUPPRESS: AtomicBool = AtomicBool::new(false);
 static MODIFIERS: AtomicU8 = AtomicU8::new(0);
 /// Só a thread do hook escreve: teclas de atalho engolidas (ver `HotkeyLatch`).
 static HOTKEY_LATCH: AtomicU16 = AtomicU16::new(0);
+/// Setas que levam janelas agora (ver `HotkeyLatch::arrows`).
+static WINDOW_ARROWS: AtomicU8 = AtomicU8::new(0);
 /// Instante (GetTickCount) em que o cursor foi estacionado pela última vez.
 static PARK_TICK: AtomicU32 = AtomicU32::new(0);
 /// Hora (ms do sistema) do último evento que o hook de mouse viu: prova de que ele ainda está instalado.
 static LAST_HOOK_TICK: AtomicU32 = AtomicU32::new(0);
+
+/// Lados que têm um computador que recebe janelas: só essas setas viram atalho.
+pub fn set_window_arrows(directions: impl Iterator<Item = Direction>) {
+    WINDOW_ARROWS.store(directions.fold(0, |bits, direction| bits | 1 << direction as u8), Ordering::Relaxed);
+}
 
 fn publish(event: Event) -> bool {
     if let Some(sender) = SENDER.get() {
@@ -718,7 +742,10 @@ unsafe extern "system" fn keyboard(code: i32, message: WPARAM, data: LPARAM) -> 
                 SUPPRESS.store(false, Ordering::Relaxed);
             }
             MODIFIERS.store(modifiers.bits, Ordering::Relaxed);
-            let mut latch = HotkeyLatch { held: HOTKEY_LATCH.load(Ordering::Relaxed) };
+            let mut latch = HotkeyLatch {
+                held: HOTKEY_LATCH.load(Ordering::Relaxed),
+                arrows: WINDOW_ARROWS.load(Ordering::Relaxed),
+            };
             let (swallow, fired) = latch.key(&modifiers, scancode, extended, down);
             HOTKEY_LATCH.store(latch.held, Ordering::Relaxed);
             if let Some(hotkey) = fired {
@@ -1376,6 +1403,24 @@ mod tests {
     }
 
     #[test]
+    fn seta_so_vira_atalho_no_lado_que_recebe_janelas() {
+        let mut mods = Modifiers::default();
+        let mut latch = HotkeyLatch { arrows: 1 << Direction::Left as u8, ..Default::default() };
+        assert_eq!(latch.key(&mods, 0x4B, true, true), (false, None), "seta sozinha é só seta");
+        for (scancode, extended) in [(0x1D, false), (0x38, false), (0x2A, false)] {
+            mods.key(scancode, extended, true);
+        }
+        assert_eq!(latch.key(&mods, 0x4B, true, true), (true, Some(Hotkey::Window(Some(Direction::Left)))));
+        assert_eq!(latch.key(&mods, 0x4B, true, true), (true, None), "repetição não leva de novo");
+        latch.arrows = 0;
+        assert_eq!(latch.key(&mods, 0x4B, true, false), (true, None), "soltura engolida mesmo sem destino");
+        assert_eq!(latch.key(&mods, 0x48, true, true), (false, None), "ninguém acima: a seta é do programa");
+        assert_eq!(latch.key(&mods, 0x48, true, false), (false, None));
+        latch.arrows = u8::MAX;
+        assert_eq!(latch.key(&mods, 0x4B, false, true), (false, None), "4 do teclado numérico não é seta");
+    }
+
+    #[test]
     fn atalhos_de_maquina_e_scroll_lock_no_hook() {
         let mut mods = Modifiers::default();
         assert_eq!(mods.hotkey(0x46, false), Some(Hotkey::ToggleLock), "Scroll Lock sozinho prende o cursor");
@@ -1387,7 +1432,7 @@ mod tests {
         assert_eq!(mods.hotkey(0x02, false), Some(Hotkey::Jump(1)));
         assert_eq!(mods.hotkey(0x0A, false), Some(Hotkey::Jump(9)));
         assert_eq!(mods.hotkey(0x0B, false), None, "0 não é máquina");
-        assert_eq!(mods.hotkey(0x1C, false), Some(Hotkey::Window), "Enter leva a janela");
+        assert_eq!(mods.hotkey(0x1C, false), Some(Hotkey::Window(None)), "Enter leva a janela");
         assert_eq!(mods.hotkey(0x1C, true), None, "Enter do teclado numérico é só Enter");
         mods.key(0x38, false, false);
         assert_eq!(mods.hotkey(0x02, false), None, "sem Alt não dispara");

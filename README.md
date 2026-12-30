@@ -149,6 +149,7 @@ The tray menu numbers your computers left to right, like the hotkeys:
 | <kbd>Scroll Lock</kbd> | Lock the cursor to the current machine. It can still move between that machine's monitors |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Home</kbd> | Emergency: bring the cursor back home |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | Windows, experimental: use the active window on the other computer, or give it back. `mousex windows off` turns it off |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Windows, experimental: the same, choosing the computer on that side of your desk. An arrow with no computer to receive the window stays with the program you are using |
 
 The tray menu offers the same actions: **Pause sharing**, **Lock cursor to screen**, **Reconnect**, **Arrange screens…**, and **Open log**.
 

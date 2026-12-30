@@ -317,6 +317,36 @@ pub fn machines_in_order(layout: &ScreenLayout) -> Vec<String> {
     firsts.into_iter().map(|(_, _, name)| name.to_string()).collect()
 }
 
+/// Máquina aceita por `accepts` mais próxima de `from` naquele lado da mesa: alguma tela dela fica à frente de uma
+/// tela de `from`, na mesma faixa. As que não aceitam são puladas (o Mac no meio do caminho, por exemplo).
+pub fn machine_toward(
+    layout: &ScreenLayout,
+    from: &str,
+    direction: Direction,
+    accepts: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let mut best: Option<(f64, &str)> = None;
+    for source in layout.monitores.iter().filter(|m| m.machine == from) {
+        for target in layout.monitores.iter().filter(|m| m.machine != from && accepts(&m.machine)) {
+            let (a, b) = (source.bounds(), target.bounds());
+            let distance = match direction {
+                Direction::Left => a.left - b.right,
+                Direction::Right => b.left - a.right,
+                Direction::Up => a.top - b.bottom,
+                Direction::Down => b.top - a.bottom,
+            };
+            let aligned = match direction {
+                Direction::Left | Direction::Right => a.top < b.bottom && b.top < a.bottom,
+                Direction::Up | Direction::Down => a.left < b.right && b.left < a.right,
+            };
+            if aligned && distance >= 0.0 && best.is_none_or(|(nearest, _)| distance < nearest) {
+                best = Some((distance, &target.machine));
+            }
+        }
+    }
+    best.map(|(_, machine)| machine.to_string())
+}
+
 fn contains(m: &Monitor, x: f64, y: f64) -> bool {
     let b = m.bounds();
     x >= b.left && x < b.right && y >= b.top && y < b.bottom
@@ -386,6 +416,34 @@ mod tests {
     #[test]
     fn maquinas_numeradas_da_esquerda_para_a_direita() {
         assert_eq!(machines_in_order(&router().layout), ["mac", "home", "win2"]);
+    }
+
+    #[test]
+    fn seta_acha_a_maquina_daquele_lado_que_aceita_janelas() {
+        let at =
+            |id: &str, machine: &str, x, y, width, height| Monitor { y, ..monitor(id, machine, x, width, height, 1.0) };
+        // Mesa real: win2 à esquerda, com o Mac no meio do caminho e também acima da casa.
+        let layout = ScreenLayout {
+            monitores: vec![
+                at("h1", "home", 0, 0, 3440, 1440),
+                at("h2", "home", 3440, 0, 2560, 1600),
+                at("w", "win2", -3390, -635, 1920, 1200),
+                at("m1", "mac", -1470, -635, 1470, 956),
+                at("m3", "mac", 0, -1440, 3440, 1440),
+            ],
+        };
+        let toward = |from, direction, accepted: &[&str]| {
+            machine_toward(&layout, from, direction, |machine| accepted.contains(&machine))
+        };
+        use Direction::*;
+        assert_eq!(toward("home", Left, &["win2"]).as_deref(), Some("win2"), "pula o Mac, que não aceita");
+        assert_eq!(toward("home", Left, &["win2", "mac"]).as_deref(), Some("mac"), "a mais próxima ganha");
+        assert_eq!(toward("home", Up, &["win2", "mac"]).as_deref(), Some("mac"));
+        assert_eq!(toward("home", Up, &["win2"]), None, "win2 não fica acima");
+        assert_eq!(toward("home", Right, &["win2", "mac"]), None);
+        assert_eq!(toward("home", Down, &["win2", "mac"]), None);
+        assert_eq!(toward("win2", Right, &["home"]).as_deref(), Some("home"), "a volta");
+        assert_eq!(toward("win2", Left, &["home"]), None);
     }
 
     #[test]

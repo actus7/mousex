@@ -149,6 +149,7 @@ O menu da bandeja numera os computadores da esquerda para a direita, igual aos a
 | <kbd>Scroll Lock</kbd> | Prende o cursor na máquina atual. Ele ainda pode se mover entre os monitores dessa máquina |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Home</kbd> | Emergência: traz o cursor de volta para casa |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd> | Windows, experimental: usa a janela ativa no outro computador, ou a devolve. `mousex windows off` desliga |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Windows, experimental: o mesmo, escolhendo o computador daquele lado da mesa. A seta sem um computador que receba a janela continua sendo do programa em uso |
 
 O menu da bandeja oferece as mesmas ações: **Pausar compartilhamento**, **Prender cursor na tela**, **Reconectar**, **Arrumar telas…** e **Abrir log**.
 

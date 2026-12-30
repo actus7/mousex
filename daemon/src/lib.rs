@@ -92,7 +92,7 @@ usage:
   mousex monitor                                        open the live status window
   mousex arrange                                        Linux main computer: open the screen editor
   mousex side left|right [MACHINE]                      Linux main computer: put the other computer on that side
-  mousex windows on|off                                 Windows: move windows between computers (Ctrl+Alt+Shift+Enter)
+  mousex windows on|off                                 Windows: move windows between computers (Ctrl+Alt+Shift+Enter or arrows)
   mousex update                                        install the newest signed release now, if any
   mousex version                                        print the version
   mousex run                                            run the agent in the foreground";
