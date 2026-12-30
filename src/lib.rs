@@ -110,12 +110,15 @@ pub fn screen_numbers(layout: &ScreenLayout) -> Vec<(&Monitor, u32)> {
     sorted.into_iter().zip(1..).collect()
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Left,
     Right,
     Up,
     Down,
+}
+impl Direction {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Up, Self::Down];
 }
 #[derive(Debug, PartialEq)]
 pub struct Transition {

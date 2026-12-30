@@ -1,5 +1,7 @@
 //! Tipos e atalhos que o servidor recebe do sistema, iguais no Linux e no Mac (o Windows tem os seus, em
 //! `mousex_native`). Os scancodes são os do Windows: o servidor fala só essa linguagem.
+use mousex_core::Direction;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Button {
     Left,
@@ -43,7 +45,7 @@ pub enum Hotkey {
     ToggleLock,
     /// Levar janelas: só o servidor Windows produz por enquanto.
     #[allow(dead_code)]
-    Window,
+    Window(Option<Direction>),
 }
 
 #[allow(dead_code)]

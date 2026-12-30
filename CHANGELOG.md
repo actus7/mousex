@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-30
+
+### Added
+
+- Windows, experimental: Ctrl+Alt+Shift+arrow sends the active window to the nearest computer on that side of your desk that can receive it, following **Arrange screens**; from the other computer, the arrow that points to the main one brings it back. Only the main computer needs this version. An arrow with no such computer still reaches the program you are using (code editors select columns with these keys).
+
 ## [1.6.0] - 2026-12-24
 
 ### Added
@@ -240,7 +246,8 @@ First public release.
   and Windows reserved names, and a Windows data folder writable only by
   Administrators.
 
-[Unreleased]: https://github.com/actus7/mousex/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/actus7/mousex/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/actus7/mousex/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/actus7/mousex/compare/v1.5.9...v1.6.0
 [1.5.9]: https://github.com/actus7/mousex/compare/v1.5.8...v1.5.9
 [1.5.8]: https://github.com/actus7/mousex/compare/v1.5.7...v1.5.8
